@@ -5,6 +5,11 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0). Leave empty for auto prerelease"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -29,6 +34,7 @@ jobs:
         run: cargo build --release --locked
 
       - name: Package release zip
+        id: pkg
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
@@ -36,17 +42,32 @@ jobs:
           Copy-Item config.ini dist\
           Copy-Item disable-ntfs-compression.bat dist\
           Copy-Item README.md dist\
-          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "dev" }
-          Compress-Archive -Path dist\* -DestinationPath "auto-compact-$tag-win64.zip" -Force
+
+          $tag = "${{ inputs.tag }}"
+          if (-not $tag) {
+            if ($env:GITHUB_REF_TYPE -eq "tag") {
+              $tag = $env:GITHUB_REF_NAME
+            } else {
+              $tag = "v0.1.${{ github.run_number }}"
+            }
+          }
+
+          $zip = "auto-compact-$tag-win64.zip"
+          Compress-Archive -Path dist\* -DestinationPath $zip -Force
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "zip=$zip" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: auto-compact-win64
-          path: auto-compact-*-win64.zip
+          path: ${{ steps.pkg.outputs.zip }}
 
       - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: auto-compact-*-win64.zip
+          tag_name: ${{ steps.pkg.outputs.tag }}
+          name: Release ${{ steps.pkg.outputs.tag }}
+          files: ${{ steps.pkg.outputs.zip }}
+          generate_release_notes: true
+          prerelease: ${{ github.ref_type != 'tag' && inputs.tag == '' }}
